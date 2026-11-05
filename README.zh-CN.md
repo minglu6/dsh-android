@@ -4,7 +4,7 @@
 
 [DeepSeek Harness（dsh）](https://github.com/deepseek-ai/deepseek-harness) 的非官方原生 Android 遥控客户端。手机仅作控制端：模型调用、工具执行、文件、终端与自动化任务仍在电脑 Host 上运行。本仓库不由 DeepSeek 官方开发或维护。
 
-应用使用 Kotlin 与 Jetpack Compose 实现。它不是把桌面网页套进 WebView，也不在手机上运行本地 Agent。
+应用使用 Kotlin 与 Jetpack Compose 实现，日常会话与管理界面保持原生；第三方插件的 Web 界面通过独立、已鉴权的 WebView 打开，不在手机上运行本地 Agent。
 
 [下载 APK](https://github.com/minglu6/dsh-android/releases/download/dsh-android-latest/dsh-android.apk) · [Android 说明](app/README.md) · [Host 插件](plugin/README.md)
 
@@ -17,7 +17,7 @@
 | 会话 | 流式聊天、思考与工具过程、历史记录、排队／插话发送、审批与提问、模型和推理等级选择 |
 | 工作区 | 会话分组、注册与切换主机工作区、目录浏览与搜索、文件预览 |
 | 主机工具 | PTY 终端、后台任务、会话轨迹与数据诊断；另提供手机端浏览器面板 |
-| 配置 | Host 模型提供商、Agent 预设、共享通用设置、插件管理与内置插件目录 |
+| 配置 | Host 模型提供商、Agent 预设、共享通用设置、插件管理、内置插件目录与第三方插件 Web 界面 |
 | 自动化 | 任务搜索、规则编辑、投递历史和删除；新建入口进入会话 |
 | 连接 | 扫码／配对链接、局域网 mDNS 发现、多主机管理、断线按 cursor 续订 |
 
@@ -139,9 +139,17 @@ dsh plugin --profile desktop add "$PWD"
     # pair: true               # 启动时打开配对窗口
     # iroh: true               # 仅用于遗留桌面 sidecar
     # hostBinary: /path/to/pocket-host
+    # pluginUiPaths: ['/dsh-purge', '/redteam'] # 显式授权可信插件的私有 HTTP 接口
 ```
 
 插件还会禁用默认 `directory-picker` 自动选择条目，并加载官方 `browse` 后端和客户端，使电脑与手机使用应用内目录浏览。
+
+### 第三方插件界面
+
+手机的 **插件 → 打开插件自定义界面** 打开 Host 完整 Web 界面，兼容插件可显示原有按钮和面板；**设置 → 模型 → 打开插件自定义界面** 直达 Host 模型页。原生会话、模型配置和插件管理继续保留，不会自动将第三方 Web 按钮嵌入原生输入栏。
+
+插件使用独立 HTTP 路径时，管理员需在桥接配置中通过 `pluginUiPaths` 显式授权其根命名空间，然后重载桥接。此授权包含插件管理接口的写操作，不是只读资源许可；不要授权不可信插件。默认仍拒绝未授权路径，插件专用 WebSocket、Electron API、手机文件选择与下载不在支持范围内。详见 [Host 插件说明](plugin/README.md#插件自定义-web-界面)。
+
 
 ### 配对手机
 

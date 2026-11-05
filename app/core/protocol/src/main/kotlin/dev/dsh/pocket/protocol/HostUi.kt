@@ -15,6 +15,15 @@ class HostUiSession(val origin: HttpUrl, val startUrl: HttpUrl, val cookie: Cook
     val cookieHeader: String get() = cookie.toString() + "; SameSite=Strict"
 }
 
+/** Derive HTTP from the active transport, never a saved/discovered profile address. */
+fun hostUiOrigin(endpoint: String?): HttpUrl? {
+    if (endpoint == null || (!endpoint.startsWith("ws://") && !endpoint.startsWith("wss://"))) return null
+    if (endpoint.any { it == '\\' || it <= ' ' || it == '\u007f' }) return null
+    val url = ("http" + endpoint.removePrefix("ws")).toHttpUrlOrNull() ?: return null
+    if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null) return null
+    return url.newBuilder().encodedPath("/").query(null).fragment(null).build()
+}
+
 class HostUiPolicy(val origin: HttpUrl) {
     fun allows(url: String): Boolean {
         if (url.any { it == '\\' || it <= ' ' || it == '\u007f' }) return false
@@ -50,6 +59,7 @@ internal fun exchangeHostUiTicket(client: OkHttpClient, origin: HttpUrl, path: S
         val cookie = cookies.singleOrNull { it.name == "dsh-pocket-web" } ?: error("Host UI session cookie missing")
         check(cookie.httpOnly && cookie.hostOnly && cookie.domain == origin.host && cookie.path == "/" &&
             (origin.scheme != "https" || cookie.secure)) { "Unsafe Host UI cookie" }
+        check(cookie.expiresAt > System.currentTimeMillis()) { "Host UI session expired" }
         HostUiSession(origin, target, cookie)
     }
 }

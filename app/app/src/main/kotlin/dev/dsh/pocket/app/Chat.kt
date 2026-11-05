@@ -99,7 +99,7 @@ data class PendingAttach(
 )
 
 enum class Sheet {
-    None, Model, Permission, PermissionRisk, Preset, Plus, More, Panel, Workspace, Goal, Feedback,
+    None, Model, Permission, PermissionRisk, Preset, Plus, More, Panel, Goal, Feedback,
     Files, Terminal, Browser, SessionInspector, Commands, Mentions, FeedbackCategory, FilePreview,
 }
 
@@ -420,9 +420,9 @@ fun ChatRoot(
         val questionVisible = question != null && question.questions.isNotEmpty() && hiddenQuestion != question.questionId
         if (visibleChat == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Hero() }
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Chip(D.folderOpen, draftWorkspacePath?.let { workspaceDisplayTitle(draftWorkspace?.title, it) }
-                    ?: navText("选择工作区", "Choose workspace")) { sheet = Sheet.Workspace }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                WorkspacePicker(draftWorkspacePath, Modifier.weight(1f, fill = false)) { Pocket.draftWorkspacePath.value = it }
                 if (presetRoster.isNotEmpty()) presetLabel(effectivePreset, presetRoster)?.let { label ->
                     Chip(D.agentPreset, label) { sheet = Sheet.Preset }
                 }
@@ -649,7 +649,6 @@ fun ChatRoot(
             onBrowser = { sheet = Sheet.Browser },
             onInspector = { sheet = Sheet.SessionInspector },
         )
-        Sheet.Workspace -> WorkspaceSheet(draftWorkspacePath, onDismiss = { sheet = Sheet.None }) { Pocket.draftWorkspacePath.value = it }
         Sheet.Goal -> GoalSheet(onDismiss = { sheet = Sheet.None })
         Sheet.Feedback -> FeedbackSheet(onDismiss = { sheet = Sheet.None })
         Sheet.FeedbackCategory -> key(active, sid, feedbackTarget, feedbackRating) {

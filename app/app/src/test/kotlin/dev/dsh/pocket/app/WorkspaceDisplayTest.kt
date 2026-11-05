@@ -51,9 +51,18 @@ class WorkspaceDisplayTest {
         rule.onRoot().captureRoboImage("build/screenshots/workspace-windows-composer.png",
             roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
         rule.onNodeWithText("默认工作区").performClick()
+        rule.onNodeWithTag("workspacePick:default").assertIsSelected()
+        rule.onNodeWithTag("workspacePick:custom").assertIsNotSelected()
+        rule.onNodeWithText(windowsPath).assertDoesNotExist()
         rule.onNodeWithText(custom.title).assertIsDisplayed().performClick()
         rule.runOnIdle { assertEquals(custom.path, Pocket.draftWorkspacePath.value) }
         rule.onNodeWithText(custom.title).assertIsDisplayed()
+        rule.onNodeWithTag("workspacePickerMenu").assertDoesNotExist()
+        rule.onNodeWithTag("workspacePicker").performClick()
+        rule.onNodeWithTag("workspacePick:custom").assertIsSelected()
+        rule.onNodeWithTag("workspacePick:default").assertIsNotSelected().performClick()
+        rule.onNodeWithTag("workspacePicker").performClick()
+        rule.onNodeWithTag("workspacePick:custom").performClick()
         rule.runOnIdle { Pocket.prefs.language = AppLanguage.En }
         rule.onNodeWithText(custom.title).assertIsDisplayed()
         rule.runOnIdle { Pocket.draftWorkspacePath.value = windowsPath }
@@ -68,6 +77,29 @@ class WorkspaceDisplayTest {
             Pocket.draftWorkspacePath.value = untitled.path
         }
         rule.onNodeWithText("project").assertIsDisplayed()
+    }
+
+    @Test fun longWorkspaceListKeepsAddVisibleAndSelectsExactPathForDuplicateTitles() {
+        val workspaces = (0..30).map {
+            WorkspaceView("workspace-$it", "/projects/$it", "Same project", emptyList(), null, null)
+        }
+        Pocket.workspaces.value = workspaces
+        Pocket.ops.value = setOf("workspace.create")
+        rule.setContent { PocketTheme { ChatRoot(onMenu = {}) } }
+        rule.onNodeWithTag("workspacePicker").performClick()
+        rule.onNodeWithText(L.addWorkspaceEllipsis()).assertIsDisplayed()
+        rule.onNodeWithTag("workspacePickerList").performScrollToNode(hasTestTag("workspacePick:workspace-30"))
+        rule.onNodeWithText(L.addWorkspaceEllipsis()).assertIsDisplayed()
+        rule.onNodeWithTag("workspacePick:workspace-30").assertIsNotSelected().performClick()
+        rule.runOnIdle { assertEquals("/projects/30", Pocket.draftWorkspacePath.value) }
+        rule.onNodeWithTag("workspacePickerMenu").assertDoesNotExist()
+        rule.onNodeWithTag("workspacePicker").performClick()
+        rule.onNodeWithTag("workspacePickerList").performScrollToNode(hasTestTag("workspacePick:workspace-30"))
+        rule.onNodeWithTag("workspacePick:workspace-30").assertIsSelected()
+        rule.onNodeWithTag("workspacePickerList").performScrollToNode(hasTestTag("workspacePick:workspace-0"))
+        rule.onNodeWithTag("workspacePick:workspace-0").assertIsNotSelected()
+        rule.runOnIdle { Pocket.status.value = mapOf("workspace-display" to Dot.Offline) }
+        rule.onNodeWithText(L.addWorkspaceEllipsis()).assertIsNotEnabled()
     }
 
     @Test fun sidebarTracksLanguageAndHostTitleChanges() {

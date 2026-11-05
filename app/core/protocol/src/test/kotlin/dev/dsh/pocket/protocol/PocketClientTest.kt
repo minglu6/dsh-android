@@ -41,6 +41,7 @@ import kotlin.test.assertTrue
 class PocketClientTest {
     private class FakeTransport(
         private val closeGate: CompletableDeferred<Unit>? = null,
+        override val endpoint: String? = null,
     ) : FrameTransport {
         override val route = Route.WsLocal
         override val closeReason: String? = null
@@ -110,6 +111,44 @@ class PocketClientTest {
         val field = PocketClient::class.java.getDeclaredField("pending")
         field.isAccessible = true
         return (field.get(client) as Map<*, *>).size
+    }
+
+    @Test fun hostUiGrantAndRevocationUseTheIssuingConnectionAndExactTicket() = runTest {
+        val transport = FakeTransport(endpoint = "wss://actual.example:8443/pocket?route=active")
+        val client = PocketClient(backgroundScope)
+        try {
+            client.connect(TransportFactory { transport }, Auth.Token("phone-bearer"))
+            val ui = checkNotNull(client.hostUiConnection())
+            assertEquals("https://actual.example:8443/", ui.origin.toString())
+            transport.onSend = {
+                val request = transport.requests.last()
+                transport.reply(request, jsonOf("ticket" to "this-page-only", "path" to "/pocket-ui/open"))
+            }
+            val grant = ui.open("models")
+            ui.close(checkNotNull(grant["ticket"].str()))
+            ui.open(null)
+            val calls = transport.requests.filter { it["op"].str() != "hello" }
+            assertEquals("models", calls[0]["args"]["section"].str())
+            assertEquals(jsonOf("ticket" to "this-page-only"), calls[1]["args"])
+            assertEquals(JsonObject(emptyMap()), calls[2]["args"])
+            assertFailsWith<IllegalArgumentException> { ui.close("") }
+        } finally { client.close() }
+    }
+
+    @Test fun staleUiCannotOpenOrRevokeAReplacementConnection() = runTest {
+        val first = FakeTransport(endpoint = "ws://first.example:7690/pocket")
+        val next = FakeTransport(endpoint = "ws://next.example:7690/pocket")
+        val client = PocketClient(backgroundScope)
+        try {
+            client.connect(TransportFactory { first }, Auth.Token("test"))
+            val stale = checkNotNull(client.hostUiConnection())
+            client.connect(TransportFactory { next }, Auth.Token("test"))
+            assertFalse(stale.isCurrent)
+            assertTrue(checkNotNull(client.hostUiConnection()).isCurrent)
+            assertFailsWith<PocketError> { stale.open(null) }
+            assertFailsWith<PocketError> { stale.close("old-page-ticket") }
+            assertEquals(listOf("hello"), next.requests.map { it["op"].str() })
+        } finally { client.close() }
     }
 
     @Test fun durableChildAddressSurvivesEveryTranscriptAndControlRequest() = runTest {

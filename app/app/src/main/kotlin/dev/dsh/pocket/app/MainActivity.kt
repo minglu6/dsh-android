@@ -83,6 +83,7 @@ private fun Root(deepLink: MutableStateFlow<PairingLink?>) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val active by Pocket.active.collectAsState()
     val profiles by Pocket.profiles.collectAsState()
+    val status by Pocket.status.collectAsState()
     val link by deepLink.collectAsState()
     var screen by rememberSaveable { mutableStateOf(if (Pocket.active.value == null) Screen.Connections else Screen.Chat) }
     /** Plugins / Schedule can open from Settings or the drawer; back returns to the source. */
@@ -91,6 +92,21 @@ private fun Root(deepLink: MutableStateFlow<PairingLink?>) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
+    var hostUi by remember { mutableStateOf<HostUiRequest?>(null) }
+    fun openHostUi(section: String? = null) {
+        val host = active ?: return
+        if (status[host] != Dot.Online || "ui.open" !in Pocket.ops.value || "ui.close" !in Pocket.ops.value) return
+        val connection = Pocket.clientOrNull()?.hostUiConnection() ?: run {
+            scope.launch { snack.showSnackbar(if (Pocket.prefs.language == AppLanguage.En) "The active Host connection has no usable Web interface endpoint." else "当前 Host 连接没有可用的 Web 界面地址。") }
+            return
+        }
+        hostUi = HostUiRequest(host, connection, section)
+    }
+    LaunchedEffect(active, status, screen, link) {
+        val page = hostUi ?: return@LaunchedEffect
+        if (active != page.hostId || status[page.hostId] != Dot.Online || link != null ||
+            (screen != Screen.Models && screen != Screen.Plugins)) hostUi = null
+    }
     val widthDp = LocalConfiguration.current.screenWidthDp
     val twoPane = useTwoPaneLayout(widthDp)
     var sidebarCollapsed by rememberSaveable { mutableStateOf(Pocket.prefs.sidebarCollapsed) }
@@ -103,7 +119,7 @@ private fun Root(deepLink: MutableStateFlow<PairingLink?>) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val viewedSession = chat?.takeIf {
-        screen == Screen.Chat && it.loaded && (twoPane || drawer.isClosed) && windowFocused
+        screen == Screen.Chat && hostUi == null && it.loaded && (twoPane || drawer.isClosed) && windowFocused
     }?.sessionId
     DisposableEffect(lifecycle, viewedSession) {
         fun publish() {
@@ -172,9 +188,10 @@ private fun Root(deepLink: MutableStateFlow<PairingLink?>) {
                 },
             )
             Screen.General -> GeneralSettingsScreen(onBack = { screen = Screen.Settings })
-            Screen.Models -> ModelsSettingsScreen(onBack = { screen = Screen.Settings })
+            Screen.Models -> ModelsSettingsScreen(onOpenHostUi = { openHostUi("models") }, onBack = { screen = Screen.Settings })
             Screen.Plugins -> PluginsSettingsScreen(
                 onBack = { screen = panelReturn },
+                onOpenHostUi = { openHostUi() },
                 onCreatePlugin = {
                     pendingCreatorPreset = "cordis"
                     Pocket.closeChat()
@@ -232,6 +249,7 @@ private fun Root(deepLink: MutableStateFlow<PairingLink?>) {
                 }
             }
         }
+        hostUi?.let { page -> HostUiScreen(page, onBack = { hostUi = null }) }
         SnackbarHost(snack, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 120.dp)) {
             Snackbar(
                 it,

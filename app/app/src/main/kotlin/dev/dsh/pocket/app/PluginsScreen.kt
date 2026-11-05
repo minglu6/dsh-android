@@ -155,11 +155,11 @@ private fun partsSummary(rows: List<JsonElement>, plugins: List<JsonElement>): S
 }
 
 @Composable
-fun PluginsSettingsScreen(onBack: () -> Unit, onCreatePlugin: () -> Unit) {
+fun PluginsSettingsScreen(onBack: () -> Unit, onCreatePlugin: () -> Unit, onOpenHostUi: (() -> Unit)? = null) {
     val profile by Pocket.active.collectAsState()
     key(profile) {
         MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = T.PrimaryButton, onPrimary = T.OnPrimary)) {
-            PluginsPage(profile, onBack, onCreatePlugin)
+            PluginsPage(profile, onBack, onCreatePlugin, onOpenHostUi)
         }
     }
 }
@@ -244,7 +244,7 @@ internal fun PluginAddMenu(
 }
 
 @Composable
-private fun PluginsPage(profile: String?, onBack: () -> Unit, onCreatePlugin: () -> Unit) {
+private fun PluginsPage(profile: String?, onBack: () -> Unit, onCreatePlugin: () -> Unit, onOpenHostUi: (() -> Unit)?) {
     val ops by Pocket.ops.collectAsState()
     val status by Pocket.status.collectAsState()
     val catalogRevision by Pocket.pluginCatalogRevision.collectAsState()
@@ -445,6 +445,9 @@ private fun PluginsPage(profile: String?, onBack: () -> Unit, onCreatePlugin: ()
             error?.let { PluginMessage(it, true) }
             outcome?.let { PluginOutcome(it) }
             if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp))
+            Column(Modifier.padding(horizontal = 18.dp)) {
+                HostUiEntry(online, ops, onOpenHostUi, enabled = !locked)
+            }
             if (selected == null) {
                 if (!moreOptional) {
                     PluginPageIntro()
@@ -552,7 +555,6 @@ private fun PluginsPage(profile: String?, onBack: () -> Unit, onCreatePlugin: ()
                         }
                     }
                 }
-                if ("ui.open" !in ops) PluginMessage(pt("更新桌面端手机连接插件后，可在此加载插件原有的 Web 界面。", "Update the Host phone-connection plugin to load installed plugin Web interfaces here."))
             }
             Spacer(Modifier.height(24.dp))
         }

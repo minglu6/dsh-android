@@ -81,7 +81,7 @@ function deniedSocket(origin, path, headers = {}) {
   })
 }
 
-async function fixture(t, { install = true, image = ARTWORK } = {}) {
+async function fixture(t, { install = true, image = ARTWORK, imageType = 'png', pluginUiPaths } = {}) {
   const seen = []
   let time = Date.now()
   let exchanges = 0
@@ -92,7 +92,8 @@ async function fixture(t, { install = true, image = ARTWORK } = {}) {
       res.writeHead(303, { 'set-cookie': `host-auth=${HOST_COOKIE}; HttpOnly; Path=/`, location: './' }).end()
       return
     }
-    seen.push({ path: req.url, headers: req.headers })
+    const entry = { path: req.url, headers: req.headers, method: req.method }
+    seen.push(entry)
     if (req.headers.cookie !== `host-auth=${HOST_COOKIE}`) { res.writeHead(401).end(); return }
     // These must never escape, even on a successful response.
     res.setHeader('set-cookie', `host-auth=${HOST_COOKIE}; HttpOnly`)
@@ -106,9 +107,15 @@ async function fixture(t, { install = true, image = ARTWORK } = {}) {
 <script type="module" src="/assets/app.js"></script></head><body><div id="root">official shell</div></body></html>`)
     } else if (req.url === ACCOUNT_PATH) {
       res.writeHead(200, { 'content-type': 'text/javascript' })
-        .end(`var onboarding_welcome_default = "data:image/png;base64,${image.toString('base64')}";globalThis.artwork = onboarding_welcome_default;`)
+        .end(`var onboarding_welcome_default = "data:image/${imageType};base64,${image.toString('base64')}";globalThis.artwork = onboarding_welcome_default;`)
     } else if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/plugins/')) {
       res.writeHead(200, { 'content-type': 'text/javascript' }).end('globalThis.fixturePluginLoaded=true')
+    } else if (['/dsh-purge', '/redteam'].some((path) => url.pathname === path || url.pathname.startsWith(`${path}/`))) {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      entry.body = Buffer.concat(chunks).toString()
+      res.writeHead(req.method === 'POST' ? 201 : 200, { 'content-type': 'application/json; charset=utf-8' })
+        .end(JSON.stringify({ path: req.url, method: req.method, body: entry.body }))
     } else if (url.pathname === '/api/echo' || url.pathname === '/api') {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
@@ -141,6 +148,7 @@ async function fixture(t, { install = true, image = ARTWORK } = {}) {
     webServer: { protocol: 'http:', host: '127.0.0.1', port: upstream.address().port },
     connection: { authenticatedUrl: (base) => { const url = new URL(base); url.searchParams.set('token', LAUNCH); return url.href } },
     now: () => time,
+    pluginUiPaths,
   }
   let uninstall = install ? server.installHostUi(backend) : undefined
   const origin = `http://${await server.listen()}`
@@ -172,7 +180,7 @@ async function fixture(t, { install = true, image = ARTWORK } = {}) {
   return {
     server, origin, client, issued, open, exchange, session, seen,
     advance: (ms) => { time += ms }, exchanges: () => exchanges,
-    install: () => { uninstall = server.installHostUi(backend) }, uninstall: () => uninstall?.(),
+    install: (paths = pluginUiPaths) => { uninstall = server.installHostUi({ ...backend, pluginUiPaths: paths }) }, uninstall: () => uninstall?.(),
   }
 }
 
@@ -268,6 +276,84 @@ test('official HTML graph, assets, POST and mux work without publishing Host cre
   ws.terminate()
   assert.equal(f.exchanges(), 1)
   assert.ok(f.seen.every((entry) => entry.headers.cookie === `host-auth=${HOST_COOKIE}`))
+})
+
+test('private plugin namespaces are denied by default even with a valid UI session', { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t)
+  const { cookie } = await f.session()
+  for (const path of ['/dsh-purge', '/dsh-purge/status', '/redteam', '/redteam/api']) {
+    assert.equal((await http(f.origin, path, { headers: { cookie } })).status, 403, path)
+  }
+  assert.equal(f.seen.length, 0)
+  assert.equal(f.exchanges(), 0)
+})
+
+test('explicit plugin namespaces forward authenticated GET and POST with query, body and status intact', { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t, { pluginUiPaths: ['/dsh-purge', '/redteam'] })
+  assert.equal((await http(f.origin, '/dsh-purge/status')).status, 401)
+  const { cookie } = await f.session()
+  for (const path of ['/dsh-purge?view=summary', '/dsh-purge/status?item=a%2Fb&item=two', '/redteam', '/redteam/api?mode=inspect']) {
+    const response = await http(f.origin, path, { headers: { cookie } })
+    assert.equal(response.status, 200, path)
+    assert.equal(response.headers['content-type'], 'application/json; charset=utf-8')
+    assert.deepEqual(JSON.parse(response.body), { path, method: 'GET', body: '' })
+  }
+  const path = '/redteam/api?mode=update&item=a%2Fb'
+  const body = '{"enabled":true,"label":"私有插件"}'
+  const response = await http(f.origin, path, {
+    method: 'POST',
+    headers: { cookie, origin: f.origin, 'content-type': 'application/json; charset=utf-8' },
+    body,
+  })
+  assert.equal(response.status, 201)
+  assert.equal(response.headers['content-type'], 'application/json; charset=utf-8')
+  assert.deepEqual(JSON.parse(response.body), { path, method: 'POST', body })
+  const forwarded = f.seen.at(-1)
+  assert.equal(forwarded.path, path)
+  assert.equal(forwarded.method, 'POST')
+  assert.equal(forwarded.body, body)
+  assert.equal(forwarded.headers['content-type'], 'application/json; charset=utf-8')
+  assert.equal(forwarded.headers.origin, `http://${forwarded.headers.host}`)
+  assert.ok(f.seen.every((entry) => entry.headers.cookie === `host-auth=${HOST_COOKIE}`))
+  assert.equal(response.headers['set-cookie'], undefined)
+  assert.equal(response.headers.location, undefined)
+  for (const secret of [LAUNCH, HOST_COOKIE, OWNER]) assert.equal(JSON.stringify(response).includes(secret), false)
+})
+
+test('plugin namespaces cannot widen path boundaries or bypass same-origin writes', { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t, { pluginUiPaths: ['/dsh-purge', '/redteam'] })
+  const { cookie } = await f.session()
+  for (const path of ['/dsh-purge-other/status', '/redteams/api', '/%64sh-purge/status', '/dsh-purge%2fstatus', '/dsh-purge/../pocket/status', '/redteam/%2e%2e/pocket/status', '/redteam/api?%74oken=secret', '/redteam/api#fragment']) {
+    assert.equal((await http(f.origin, path, { headers: { cookie } })).status, 403, path)
+  }
+  assert.equal((await http(f.origin, '/redteam/api', { method: 'POST', headers: { cookie }, body: '{}' })).status, 403)
+  for (const headers of [{ origin: 'https://evil.invalid' }, { origin: 'null' }, { origin: f.origin, 'sec-fetch-site': 'same-site' }]) {
+    assert.equal((await http(f.origin, '/redteam/api', { method: 'POST', headers: { cookie, ...headers }, body: '{}' })).status, 401)
+  }
+  assert.equal(f.seen.length, 0)
+})
+
+test('plugin namespace configuration rejects reserved, malformed and encoded roots', { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t, { install: false })
+  const invalid = [null, '/dsh-purge', {}, [null], [1], Array(1), [''], ['/'], ['//redteam'], ['/Redteam'],
+    ['/pocket'], ['/pocket-ui'], ['/open-in-app'], ['/api'], ['/assets'], ['/plugins'], ['/discovery'],
+    ['/redteam/api'], ['/redteam/'], ['/redteam?mode=all'], ['/redteam#fragment'], ['/%72edteam'],
+    ['/redteam%2fapi'], ['/redteam%252fapi'], ['/redteam\\api'], ['/redteam api'], ['/.'], ['/..']]
+  for (const paths of invalid) assert.throws(() => f.install(paths), { name: 'TypeError', message: /pluginUiPaths/u })
+  assert.equal((await f.client.call('ui.open')).error.code, 'unknown-op')
+})
+
+test('device disconnect invalidates cookies for explicitly authorized plugin namespaces', { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t, { pluginUiPaths: ['/dsh-purge', '/redteam'] })
+  const { cookie } = await f.session()
+  assert.equal((await http(f.origin, '/dsh-purge/status', { headers: { cookie } })).status, 200)
+  const closed = once(f.client.ws, 'close')
+  f.client.ws.close()
+  await closed
+  for (const path of ['/dsh-purge/status', '/redteam/api']) {
+    assert.equal((await http(f.origin, path, { headers: { cookie } })).status, 401)
+  }
+  assert.equal(f.seen.length, 1)
 })
 
 test('slow-link documents and modules negotiate gzip without changing authenticated content', async (t) => {
@@ -411,22 +497,24 @@ test('phone boot preserves every module without waiting for combined application
   }
 })
 
-test('onboarding artwork loads on demand with unchanged bytes and device-bound authorization', { timeout: 10_000 }, async (t) => {
-  const f = await fixture(t)
-  const { grant, cookie } = await f.session()
-  const script = await http(f.origin, ACCOUNT_PATH, { headers: { cookie } })
-  assert.equal(script.status, 200)
-  const context = {}
-  runInNewContext(script.body, context)
-  assert.ok(context.artwork.startsWith('/assets/pocket-artwork/'))
-  const image = await http(f.origin, context.artwork, { headers: { cookie }, binary: true })
-  assert.equal(image.status, 200)
-  assert.equal(image.headers['content-type'], 'image/png')
-  assert.deepEqual(image.body, ARTWORK)
-  assert.equal((await http(f.origin, context.artwork)).status, 401)
-  await f.client.call('ui.close', { ticket: grant.ticket })
-  assert.equal((await http(f.origin, context.artwork, { headers: { cookie } })).status, 401)
-})
+for (const imageType of ['png', 'webp']) {
+  test(`onboarding ${imageType} artwork loads on demand with unchanged bytes and device-bound authorization`, { timeout: 10_000 }, async (t) => {
+    const f = await fixture(t, { imageType })
+    const { grant, cookie } = await f.session()
+    const script = await http(f.origin, ACCOUNT_PATH, { headers: { cookie } })
+    assert.equal(script.status, 200)
+    const context = {}
+    runInNewContext(script.body, context)
+    assert.ok(context.artwork.startsWith('/assets/pocket-artwork/'))
+    const image = await http(f.origin, context.artwork, { headers: { cookie }, binary: true })
+    assert.equal(image.status, 200)
+    assert.equal(image.headers['content-type'], `image/${imageType}`)
+    assert.deepEqual(image.body, ARTWORK)
+    assert.equal((await http(f.origin, context.artwork)).status, 401)
+    await f.client.call('ui.close', { ticket: grant.ticket })
+    assert.equal((await http(f.origin, context.artwork, { headers: { cookie } })).status, 401)
+  })
+}
 
 test('revoking a UI session aborts a backpressured artwork response', { timeout: 15_000 }, async (t) => {
   const image = Buffer.alloc(10 * 1024 * 1024, 23)

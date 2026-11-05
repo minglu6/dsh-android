@@ -49,6 +49,7 @@ dsh plugin --profile desktop add "$PWD"
     # dataDir: /path/to/pocket # 覆盖默认 $DSH_HOME/pocket 数据目录
     # token: <owner-token>    # 可选固定 owner token，通常使用自动生成值
     # pair: true             # 启动时打开配对窗口
+    # pluginUiPaths: ['/dsh-purge', '/redteam'] # 显式授权可信插件的私有 HTTP 根命名空间
     # iroh: true             # 仅用于遗留桌面 sidecar 实验
     # hostBinary: /path/to/pocket-host
 ```
@@ -163,24 +164,29 @@ WebSocket 管理操作要求 owner 身份。管理 UI 通过受本机信任边�
 - 手机通过 `completion.state` 读取快照、`completion` 事件接收更新，使用 `completion.view {sessionId:string|null}` 声明当前实际可见会话。`follow` 不等于查看；连接断开自动释放查看状态，未读保留至查看或 Host／桥接重启。
 - 桌面通过同源 `GET /pocket/completion/events` SSE 接收 `{clientId,...snapshot}`，以 `POST /pocket/completion/view {clientId,sessionId}` 回写查看状态。路由沿用本机 Host/Origin 信任边界；SSE 断开后旧 `clientId` 失效。
 - 桌面优先使用 `uiSession.setCompletionUnreadSource`（若实际挂载的 client 提供）。官方 `ui-session@0.2.1-alpha.2` 没有该钩子：改为叠加同一对象上的 `sessionStatus`（`completionUnread` 以 Host 快照为准，running/pending 仍来自官方），并通知官方 `statusListeners`。缺少 `sessionStatus` 或监听集合则抛错，不 warn 后假装已同步。
+- 叠加后的状态快照仅在官方状态或 Host 未读快照变化时重建；重复读取保持同一对象，避免 React 外部状态订阅重复更新。
 - 页面失焦、隐藏、全局面板／设置覆盖或内容未加载时不确认已读。手机插件设置 WebView 不代理上述路由，由原生会话界面管理查看状态。客户端按连接代际和快照版本拒绝过期响应，防止绿点被旧数据恢复。
 
 ## 插件自定义 Web 界面
 
-仅当 Host 提供 `webServer` 与 `connection` 时公布 `ui.open({section?})` / `ui.close({ticket?})`，供已认证客户端按需使用。Android 模型页、内置插件目录和插件管理均为原生界面，不提供泛化的“插件自定义界面”中间入口。Qoder CN 原生卡片复用 `models.settingsMutate` 和写入型 `credentials.*`，不增加认证实现或新协议。
+仅当 Host 提供 `webServer` 与 `connection` 时公布 `ui.open({section?})` / `ui.close({ticket?})`，供已认证客户端按需使用。Android 模型页、内置插件目录和插件管理仍保留原生界面；通用 Host Web 界面入口由 Android APK 发布单元提供，**只更新此 Host 插件不会为旧 APK 增加入口**。已有 Qoder CN 原生卡片继续复用 `models.settingsMutate` 和写入型 `credentials.*`，不增加认证实现或新协议。
 
 1. `ui.open` 返回 `{ticket,path:"/pocket-ui/open"}`；原生以表单 POST 兑换 `dsh-pocket-web` HttpOnly / SameSite=Strict cookie，并跳转至不带票据的 303 地址。
 2. 单次票据有效 60 秒，网页会话 15 分钟，绑定设备、当前 WS 连接与 authority；断连、撤销或卸载结束相关 HTTP/SSE/WS 会话。
-3. 根页面、官方 assets/plugins/API 及 `/api/remote.mux` 代理到固定本机 Host listener。启动令牌只在服务端兑换内部 cookie，不向手机页面回传 Host 启动令牌、Host cookie 或敏感重定向。
+3. 默认仅根页面、官方 assets/plugins/API 及 `/api/remote.mux` 代理到固定本机 Host listener；第三方私有 HTTP 路由默认拒绝。启动令牌只在服务端兑换内部 cookie，不向手机页面回传 Host 启动令牌、Host cookie 或敏感重定向。
 4. 拒绝 `/pocket/*`、`/open-in-app/*`、任意上游 URL、路径绕过和跨站请求。页面请求与 WS 由 CSP 限定为当前手机端口 origin；不提供第三方脚本到 Android 的 JavaScript bridge、Electron API、设备文件选择或下载。
 
-`/?pocket-ui=1&section=models` 打开官方模型设置及第三方卡片；设置深链等待 session baseline，使用官方设置导航，不增加等待说明、引导按钮或替换根组件。正常桌面窗口不受影响。
+管理员可在上面的 Host `config` 中设置 `pluginUiPaths: ['/dsh-purge', '/redteam']`，允许已认证网页访问这两个 namespace 自身及其 `/` 子路径，例如 `/dsh-purge/status`、`/redteam/api`，不会放行 `/redteams` 等相似前缀。配置只接受 `/` 后一个小写 ASCII 字母／数字开头、后续由小写字母、数字、`_`、`-` 组成的单段 namespace；不能带尾斜杠、子路径、查询、片段、编码或完整 URL。`pocket`、`pocket-ui`、`open-in-app`、`api`、`assets`、`plugins`、`discovery` 为保留 namespace，配置时直接报错；不改变原有官方路径白名单。
+
+**这不是只读资源授权。** 放行 namespace 等价于允许已配对设备在有效网页会话内调用该插件的 HTTP 管理接口，包括同源 POST、查询和请求体；请仅授权明确可信的插件及其独占根路径。设备不能通过 RPC 指定代理地址或自行扩充授权。鉴权、同源写入限制、响应脱敏、CSP 和断连撤销规则继续生效；插件专用 WebSocket 路由不会因此开放，仍只支持官方 `/api/remote.mux`。
+
+不指定 `section` 时打开完整 Host Web shell，兼容的已启用 Web 插件可显示其启动入口、覆盖层及自定义页面，无需逐插件新增 RPC 或修改插件源码；插件私有 HTTP 接口需要另行配置上述授权。`/?pocket-ui=1&section=models` 打开官方模型设置及第三方卡片；设置深链等待 session baseline，使用官方设置导航，不增加等待说明、引导按钮或替换根组件。正常桌面窗口不受影响。
 
 已认证页面在官方客户端启动前注入独立的 `__DSH_TRANSPORT__={ownsHost:true}`，使 LAN／Tailscale 页面具备与原生已配对连接相同的 Host 管理声明。上游 transport/native/recovery 声明被剥离，不继承其函数、`streamBaseUrl`、进程令牌或 Host cookie；未认证请求无法取得该页面。修改这条链路时必须验证非回环地址，不能只测 USB `127.0.0.1`。
 
 HTML 在脱敏后按 `Accept-Encoding` 协商 gzip，JavaScript/CSS/JSON 同样可压缩；SSE、Range/206、HEAD 与上游已压缩响应不重编码。以上措施**不增加 LAN HTTP 的传输加密**，也不保证任意第三方插件兼容或可信。Android WebView 的 cookie 存储仍为应用级共享；服务端仅接受唯一有效且匹配当前 authority 的会话。
 
-手机启动保留全部官方模块与依赖，但把 application combo 拆为逐模块请求，移除原大包预加载。账户模块中的大型 onboarding PNG 导入改为同源鉴权图片 URL；像素字节不变，只有页面实际使用图片时才读取。资源按内容寻址、在服务作用域内有界保留，退出或撤销设备后不能继续读取；不裁剪插件功能或关闭 WebView 安全检查。
+手机启动保留全部官方模块与依赖，但把 application combo 拆为逐模块请求，移除原大包预加载。账户模块中的大型 onboarding PNG／WebP 导入改为同源鉴权图片 URL；原图字节与 MIME 类型不变，只有页面实际使用图片时才读取，避免上游切换图片格式后再次把引导图嵌入启动脚本。资源按内容寻址、在服务作用域内有界保留，退出或撤销设备后不能继续读取；不裁剪插件功能或关闭 WebView 安全检查。
 
 ## 开发与测试
 
@@ -192,6 +198,8 @@ npm run build:client
 npm run lint
 npm test
 ```
+
+仅运行本地 Host UI 消费者行为回归（不触发 `pretest` 或客户端构建）：`node --test test/host-ui.test.js`。该 fixture 覆盖默认拒绝、显式 namespace 授权后的 GET/POST 透传、路径与配置边界、跨站写入拒绝，以及设备断连后的私有路由失效；不连接现用 Host 或读取其凭据。
 
 `npm test` 的 `pretest` 会重建客户端。若需覆盖遗留 sidecar 相关测试，先准备 Rust 工具链并执行 `npm run build:iroh`；CI 会先构建 sidecar，再将二进制提供给插件测试。
 遗留 sidecar 的握手／配对端到端用例使用真实 QUIC 与 Node pipe bridge，但通过显式回环地址隔离公网发现和中继可用性；不会退回 WebSocket，也不跳过认证。测试模式与默认中继行为见 [`iroh/README.md`](iroh/README.md#local-transport-tests)。

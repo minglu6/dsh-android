@@ -40,7 +40,7 @@ const PKG = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url))
 
 /**
  * @param {import('@deepseek-ai/cordis').Context} ctx
- * @param {{host?: string, port?: number, token?: string, dataDir?: string, pair?: boolean, iroh?: boolean, hostBinary?: string, transport?: string}} [config]
+ * @param {{host?: string, port?: number, token?: string, dataDir?: string, pair?: boolean, iroh?: boolean, hostBinary?: string, transport?: string, pluginUiPaths?: string[]}} [config]
  */
 export function apply(ctx, config = {}) {
   const log = (...a) => console.log('[pocket]', ...a)
@@ -289,6 +289,7 @@ export function apply(ctx, config = {}) {
     webCtx.effect(() => server.installHostUi({
       webServer: webCtx.webServer,
       connection: webCtx.connection,
+      pluginUiPaths: config.pluginUiPaths,
     }))
   })
 

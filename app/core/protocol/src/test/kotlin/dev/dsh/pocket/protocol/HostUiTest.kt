@@ -13,6 +13,22 @@ import kotlin.test.assertTrue
 class HostUiTest {
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
 
+    @Test fun originFollowsDialedWebSocketEndpointWithoutItsPathOrQuery() {
+        assertEquals("http://100.64.0.7:7690/", hostUiOrigin("ws://100.64.0.7:7690/pocket?transport=phone").toString())
+        assertEquals("https://host.example:8443/", hostUiOrigin("wss://host.example:8443/pocket").toString())
+        for (endpoint in listOf(null, "http://host.example/", "ws://user:secret@host.example/", "ws://host.example/#secret",
+            "ws://host.example/\\@outside.invalid", "ws://host.example/\n")) {
+            assertEquals(null, hostUiOrigin(endpoint), endpoint)
+        }
+    }
+
+    @Test fun expiredSessionCookieIsRejectedBeforeWebViewInstallation() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(303).addHeader("Location", "/?pocket-ui=1")
+                .addHeader("Set-Cookie", "dsh-pocket-web=expired; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"))
+            assertFails { exchangeHostUiTicket(client, server.url("/"), "/pocket-ui/open", "ticket") }
+        }
+    }
     @Test fun ticketExchangeKeepsBearerOutOfUrlAndRetainsHttpOnlySameSiteCookie() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(303)

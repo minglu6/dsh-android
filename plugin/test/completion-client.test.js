@@ -183,7 +183,7 @@ test('overlays Host unread onto official sessionStatus without a dedicated hook'
 })
 
 test('sessionStatus overlay is Host source of truth and notifies already-subscribed listeners', () => {
-  const official = new Map([
+  let official = new Map([
     ['one', { running: false, pendingInteraction: undefined, completionUnread: true }],
   ])
   const statusListeners = new Set()
@@ -203,13 +203,26 @@ test('sessionStatus overlay is Host source of truth and notifies already-subscri
   let seen = 0
   sessionStatus.subscribe(() => { seen++ })
   const uninstall = overlaySessionStatusCompletionUnread(sessionStatus, source, statusListeners)
-  assert.equal(sessionStatus.getSnapshot().get('one').completionUnread, false)
+  const initial = sessionStatus.getSnapshot()
+  assert.equal(initial.get('one').completionUnread, false)
+  assert.strictEqual(sessionStatus.getSnapshot(), initial, 'unchanged snapshots must not trigger React updates')
   assert.equal(seen, 1)
   unread = new Set(['one'])
   for (const listener of hostListeners) listener()
-  assert.equal(sessionStatus.getSnapshot().get('one').completionUnread, true)
-  assert.equal(sessionStatus.getSnapshot().get('one').running, false)
+  const hostUpdate = sessionStatus.getSnapshot()
+  assert.notStrictEqual(hostUpdate, initial)
+  assert.equal(hostUpdate.get('one').completionUnread, true)
+  assert.equal(hostUpdate.get('one').running, false)
+  assert.strictEqual(sessionStatus.getSnapshot(), hostUpdate)
   assert.equal(seen, 2)
+  official = new Map([
+    ['one', { running: true, pendingInteraction: undefined, completionUnread: true }],
+  ])
+  const officialUpdate = sessionStatus.getSnapshot()
+  assert.notStrictEqual(officialUpdate, hostUpdate)
+  assert.equal(officialUpdate.get('one').running, true)
+  assert.equal(officialUpdate.get('one').completionUnread, true)
+  assert.strictEqual(sessionStatus.getSnapshot(), officialUpdate)
   uninstall()
   assert.equal(sessionStatus.getSnapshot().get('one').completionUnread, true)
   unread = new Set()

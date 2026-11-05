@@ -15,6 +15,7 @@ const MAX_ARTWORK_BYTES = 32 * 1024 * 1024
 const SAFE_RESPONSE_HEADERS = ['content-type', 'content-disposition', 'content-range', 'accept-ranges']
 const SAFE_REQUEST_HEADERS = ['accept', 'accept-language', 'content-type', 'content-length', 'range', 'last-event-id']
 const RECOVERY_KEYS = ['backoffBaseMs', 'backoffFactor', 'backoffMaxMs', 'generationReadyWarnMs', 'generationReadyTimeoutMs']
+const RESERVED_UI_NAMESPACES = new Set(['pocket', 'pocket-ui', 'open-in-app', 'api', 'assets', 'plugins', 'discovery'])
 
 /** Compress document/module bytes without buffering streams or changing byte ranges. */
 function responseStream(req, res, response) {
@@ -64,7 +65,7 @@ function requestPath(raw) {
     if (/[\\\p{Cc}\s]/u.test(decoded)) return null
     const url = new URL(raw, 'http://pocket.invalid')
     for (const name of url.searchParams.keys()) if (/token|authorization|cookie|ticket/iu.test(name)) return null
-    return { path: decoded, search: url.search }
+    return { path: decoded, rawPath: path, search: url.search }
   } catch { return null }
 }
 
@@ -72,6 +73,16 @@ function allowedPath(path) {
   return ['/', '/index.html', '/favicon.ico', '/favicon.svg', '/favicon-dark.svg', '/manifest.webmanifest'].includes(path)
     || ['/assets/', '/plugins/', '/api/'].some((prefix) => path.startsWith(prefix))
     || path === '/api'
+}
+
+function pluginNamespaces(paths) {
+  if (!Array.isArray(paths)) throw new TypeError('pluginUiPaths must be an array')
+  for (const path of paths) {
+    if (typeof path !== 'string' || !/^\/[a-z0-9][a-z0-9_-]*$/u.test(path) || RESERVED_UI_NAMESPACES.has(path.slice(1))) {
+      throw new TypeError('pluginUiPaths entries must be non-reserved root namespaces (for example /my-plugin)')
+    }
+  }
+  return [...new Set(paths)]
 }
 
 /** Strict authority syntax: no userinfo, duplicate Host, or forwarded-host trust. */
@@ -164,7 +175,8 @@ function browserDocument(html, secrets) {
 }
 
 /** One live service scope. Grants belong to the authenticated client object, not its token. */
-export function createHostUi({ webServer, connection, devices, isClientLive, now = Date.now, ticketMs = UI_TICKET_MS, sessionMs = UI_SESSION_MS }) {
+export function createHostUi({ webServer, connection, devices, isClientLive, pluginUiPaths = [], now = Date.now, ticketMs = UI_TICKET_MS, sessionMs = UI_SESSION_MS }) {
+  const pluginPaths = pluginNamespaces(pluginUiPaths)
   const origin = hostOrigin(webServer)
   const tickets = new Map()
   const sessions = new Map()
@@ -223,10 +235,9 @@ export function createHostUi({ webServer, connection, devices, isClientLive, now
     return authentication
   }
 
-  // These official PNG imports are used only as <img src> URLs. Keep their
-  // original pixels, but do not make all eight onboarding images block boot.
+  // Keep onboarding PNG/WebP pixels intact without making unused images block boot.
   function accountArtwork(source) {
-    const prefix = /(\b(?:var|let|const)\s+onboarding_(?:welcome|recharge)[\w$]*_default(?:\$\d+)?\s*=\s*)(["'])data:image\/png;base64,/gu
+    const prefix = /(\b(?:var|let|const)\s+onboarding_(?:welcome|recharge)[\w$]*_default(?:\$\d+)?\s*=\s*)(["'])data:image\/(png|webp);base64,/gu
     const parts = []
     let cursor = 0
     for (const match of source.matchAll(prefix)) {
@@ -235,7 +246,7 @@ export function createHostUi({ webServer, connection, devices, isClientLive, now
       if (end < start + 65_536) continue
       const encoded = source.slice(start, end)
       if (/[^A-Za-z\d+/=]/u.test(encoded)) continue
-      const path = `/assets/pocket-artwork/${createHash('sha256').update(encoded).digest('hex')}.png`
+      const path = `/assets/pocket-artwork/${createHash('sha256').update(encoded).digest('hex')}.${match[3]}`
       if (!artwork.has(path)) {
         const bytes = Buffer.from(encoded, 'base64')
         if (artworkBytes + bytes.length > MAX_ARTWORK_BYTES) continue
@@ -385,7 +396,7 @@ export function createHostUi({ webServer, connection, devices, isClientLive, now
         const parsed = requestPath(req.url)
         if (!parsed) { reject(res); return }
         if (parsed.path === '/pocket-ui/open' && !parsed.search) { await exchange(req, res); return }
-        if (!allowedPath(parsed.path)) { reject(res); return }
+        if (!allowedPath(parsed.path) && !pluginPaths.some((path) => parsed.rawPath === path || parsed.rawPath.startsWith(`${path}/`))) { reject(res); return }
         const session = authorized(req)
         if (!session) { reject(res, 401); return }
         if (!['GET', 'HEAD'].includes(req.method) && !sameSite(req, session.origin, true)) { reject(res); return }
@@ -396,7 +407,7 @@ export function createHostUi({ webServer, connection, devices, isClientLive, now
           session.resources.add(stop)
           res.once('close', () => session.resources.delete(stop))
           headers(res)
-          res.writeHead(200, { 'content-type': 'image/png', 'content-length': bytes.length })
+          res.writeHead(200, { 'content-type': parsed.path.endsWith('.webp') ? 'image/webp' : 'image/png', 'content-length': bytes.length })
           res.end(req.method === 'HEAD' ? undefined : bytes)
           return
         }

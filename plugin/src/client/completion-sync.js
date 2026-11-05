@@ -21,7 +21,8 @@ export function overlayCompletionUnread(official, unread) {
  * sessionStatus HostObservable (and the instance listener Set it closes over)
  * is the mounted extension point: keep running/pending from official, replace
  * completionUnread with the Host snapshot, and notify the same subscribers
- * StateDot already uses. Missing that surface is a hard error — do not no-op.
+ * StateDot already uses. Keep the derived snapshot stable until either input
+ * snapshot changes. Missing that surface is a hard error — do not no-op.
  */
 export function overlaySessionStatusCompletionUnread(sessionStatus, source, listenerSet) {
   if (!sessionStatus || typeof sessionStatus.getSnapshot !== 'function' || typeof sessionStatus.subscribe !== 'function') {
@@ -31,7 +32,19 @@ export function overlaySessionStatusCompletionUnread(sessionStatus, source, list
     throw new Error('uiSession status listeners are not reachable; cannot sync completion unread')
   }
   const origGet = sessionStatus.getSnapshot.bind(sessionStatus)
-  sessionStatus.getSnapshot = () => overlayCompletionUnread(origGet(), source.getSnapshot())
+  let official = origGet()
+  let unread = source.getSnapshot()
+  let snapshot = overlayCompletionUnread(official, unread)
+  sessionStatus.getSnapshot = () => {
+    const nextOfficial = origGet()
+    const nextUnread = source.getSnapshot()
+    if (nextOfficial !== official || nextUnread !== unread) {
+      official = nextOfficial
+      unread = nextUnread
+      snapshot = overlayCompletionUnread(official, unread)
+    }
+    return snapshot
+  }
   const notify = () => {
     for (const listener of [...listenerSet]) listener()
   }

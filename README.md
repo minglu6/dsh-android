@@ -4,7 +4,7 @@
 
 Unofficial native Android remote client for [DeepSeek Harness (dsh)](https://github.com/deepseek-ai/deepseek-harness). The phone is a control surface only: model calls, tool execution, files, terminals, and scheduled work run on the desktop Host. This repository is not developed or maintained by DeepSeek.
 
-The app is written in Kotlin and Jetpack Compose. It is not a WebView of the desktop UI, and it does not run a local Agent on the phone.
+The app is written in Kotlin and Jetpack Compose. Conversation and management screens remain native; third-party plugin Web interfaces open in a separate authenticated WebView. No local Agent runs on the phone.
 
 [Download APK](https://github.com/minglu6/dsh-android/releases/download/dsh-android-latest/dsh-android.apk) · [Android notes](app/README.md) · [Host plugin](plugin/README.md)
 
@@ -17,7 +17,7 @@ Available surfaces depend on the Host version and enabled plugins. The list belo
 | Sessions | Streaming chat, reasoning and tool process, history, queue / steer send, approvals and user questions, model and reasoning-effort selection |
 | Workspaces | Session grouping, register and switch Host workspaces, directory browse and search, file preview including Word, PowerPoint, Excel and PDF |
 | Host tools | PTY terminal, background jobs, session trajectory and data diagnostics; a phone-local browser panel |
-| Configuration | Host model providers, Agent presets, shared general settings, plugin management and the built-in plugin inventory |
+| Configuration | Host model providers, Agent presets, shared general settings, plugin management, the built-in plugin inventory and third-party plugin Web interfaces |
 | Automation | Task search, rule editing, delivery history and deletion; the create entry opens a conversation |
 | Connection | QR / pairing URI, LAN mDNS discovery, multi-host management, reconnect with cursor resume |
 
@@ -139,9 +139,17 @@ Optional plugin config lives in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 
     # pair: true               # open the pairing window on start
     # iroh: true               # legacy desktop sidecar only
     # hostBinary: /path/to/pocket-host
+    # pluginUiPaths: ['/dsh-purge', '/redteam'] # explicitly authorize trusted plugins' private HTTP interfaces
 ```
 
 The plugin also disables the default `directory-picker` auto entry and loads the official `browse` backend and client, so desktop and phone use in-app directory browsing.
+
+### Third-party plugin interfaces
+
+On the phone, **Plugins → Open plugin Web interfaces** opens the full Host Web shell, including compatible plugins' original buttons and panels. **Settings → Models → Open plugin Web interfaces** opens the Host Models page. Native conversations, model settings and plugin management remain available; third-party Web buttons are not injected into the native composer.
+
+Plugins with private HTTP paths require an administrator to authorize their root namespaces through `pluginUiPaths` and reload the bridge. This grants access to plugin management writes, not just read-only assets; authorize only trusted plugins. Unlisted paths remain blocked. Plugin-specific WebSockets, Electron APIs, phone file selection and downloads are not supported. See the [Host plugin notes](plugin/README.md#插件自定义-web-界面).
+
 
 ### Pair the phone
 

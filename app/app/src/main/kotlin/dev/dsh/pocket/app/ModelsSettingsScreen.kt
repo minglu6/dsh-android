@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 
 @Composable
-fun ModelsSettingsScreen(onBack: () -> Unit) {
+fun ModelsSettingsScreen(onOpenHostUi: (() -> Unit)? = null, onBack: () -> Unit) {
     val ops by Pocket.ops.collectAsState()
     val host by Pocket.active.collectAsState()
     val status by Pocket.status.collectAsState()
@@ -111,6 +111,7 @@ fun ModelsSettingsScreen(onBack: () -> Unit) {
     val canAdd = online && !busy && !loading && writable && "models.settingsMutate" in ops && addOptions.enabled(protocols)
     SettingsScaffold(L.modelsTitle(), { if (!online || !busy) onBack() }) {
         SettingsMessage(L.modelsIntro())
+        HostUiEntry(online, ops, onOpenHostUi, enabled = !busy)
         if (online && !writable && !loading && error == null) SettingsMessage(st("主机配置为只读", "Host settings are read-only"))
         SettingsMessage(error, true)
         SettingsMessage(message)

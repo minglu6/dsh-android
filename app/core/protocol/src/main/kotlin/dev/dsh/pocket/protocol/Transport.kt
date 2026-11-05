@@ -30,6 +30,8 @@ enum class Route {
  */
 interface FrameTransport {
     val route: Route
+    /** Actual dialed WebSocket URL; absent for non-HTTP transports. */
+    val endpoint: String? get() = null
     suspend fun send(text: String)
     /** Incoming frames; completes when the transport closes. */
     val incoming: Flow<String>
@@ -81,6 +83,7 @@ class WsTransport private constructor(
     override val route: Route,
     private val http: OkHttpClient,
 ) : FrameTransport {
+    override val endpoint: String get() = url
     private val ch = Channel<String>(capacity = MAX_QUEUED_FRAMES)
     private val queuedBytes = AtomicLong()
     private val lock = Any()

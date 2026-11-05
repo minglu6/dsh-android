@@ -3,6 +3,8 @@ package dev.dsh.pocket.app
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.selection.toggleable
@@ -176,26 +178,79 @@ fun PresetSheet(cur: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
 }
 
 @Composable
-fun WorkspaceSheet(cur: String?, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+internal fun WorkspacePicker(cur: String?, modifier: Modifier = Modifier, onPick: (String) -> Unit) {
     val workspaces by Pocket.workspaces.collectAsState()
     val ops by Pocket.ops.collectAsState()
     val active by Pocket.active.collectAsState()
     val status by Pocket.status.collectAsState()
     val online = status[active] == Dot.Online
-    var adding by remember { mutableStateOf(false) }
-    if (adding) {
-        WorkspaceDirectorySheet(onCreated = { onPick(it.path); onDismiss() }, onDismiss = { adding = false })
-        return
-    }
-    PocketSheet(onDismiss) {
-        SheetTitle("选择工作区")
-        workspaces.forEach { workspace ->
-            OptionRow(workspaceDisplayTitle(workspace.title, workspace.path), workspace.path, D.folderOpen, selected = workspace.path == cur) {
-                onPick(workspace.path); onDismiss()
+    val canAdd = "workspace.create" in ops
+    val current = workspaces.firstOrNull { it.path == cur }
+    var expanded by remember(active) { mutableStateOf(false) }
+    var adding by remember(active) { mutableStateOf(false) }
+    Box(modifier) {
+        Row(
+            Modifier.testTag("workspacePicker").heightIn(min = 48.dp).clip(T.R8)
+                .background(if (expanded) T.Fill2 else Color.Transparent)
+                .clickable(role = Role.Button, enabled = workspaces.isNotEmpty() || canAdd && online) {
+                    if (workspaces.isEmpty()) adding = true else expanded = !expanded
+                }.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(D.folderOpen, null, Modifier.size(16.dp), tint = T.Ink)
+            Text(cur?.let { workspaceDisplayTitle(current?.title, it) } ?: navText("选择工作区", "Choose workspace"),
+                Modifier.weight(1f, fill = false), fontSize = 14.sp, color = T.Ink,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(D.chevronDown, null, Modifier.size(12.dp), tint = T.Caption)
+        }
+        if (expanded && workspaces.isNotEmpty()) HeaderPopup(280, 360, { expanded = false }) {
+            Column(Modifier.padding(4.dp).testTag("workspacePickerMenu")) {
+                LazyColumn(Modifier.weight(1f, fill = false).testTag("workspacePickerList")) {
+                    items(workspaces, key = { it.workspaceId }) { workspace ->
+                        WorkspacePickerRow(
+                            workspaceDisplayTitle(workspace.title, workspace.path), D.folderClose,
+                            Modifier.testTag("workspacePick:${workspace.workspaceId}"),
+                            selected = workspace.workspaceId == current?.workspaceId,
+                        ) {
+                            onPick(workspace.path)
+                            expanded = false
+                        }
+                    }
+                }
+                if (canAdd) {
+                    HorizontalDivider(Modifier.padding(vertical = 3.dp), thickness = .5.dp, color = T.Border)
+                    WorkspacePickerRow(L.addWorkspaceEllipsis(), D.plus, enabled = online) {
+                        expanded = false
+                        adding = true
+                    }
+                }
             }
         }
-        if (workspaces.isEmpty()) Text("尚未添加工作区", color = T.Text3, modifier = Modifier.padding(22.dp))
-        if ("workspace.create" in ops) OptionRow("选择文件夹…", icon = D.folderOpen, enabled = online) { adding = true }
+    }
+    if (adding) WorkspaceDirectorySheet(
+        onCreated = { onPick(it.path) },
+        onDismiss = { adding = false },
+    )
+}
+
+@Composable
+private fun WorkspacePickerRow(
+    title: String, icon: ImageVector, modifier: Modifier = Modifier,
+    selected: Boolean? = null, enabled: Boolean = true, onClick: () -> Unit,
+) {
+    val color = T.Ink.copy(alpha = if (enabled) 1f else .45f)
+    Row(
+        modifier.fillMaxWidth().clip(T.R8)
+            .then(if (selected != null) Modifier.selectable(selected, role = Role.RadioButton, enabled = enabled, onClick = onClick)
+                else Modifier.clickable(role = Role.Button, enabled = enabled, onClick = onClick))
+            .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon, null, Modifier.size(16.dp), tint = color)
+        Text(title, Modifier.weight(1f), fontSize = 14.sp, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (selected == true) Icon(D.check, null, Modifier.size(16.dp), tint = color)
     }
 }
 

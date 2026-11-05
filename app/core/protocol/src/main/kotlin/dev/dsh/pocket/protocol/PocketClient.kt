@@ -63,6 +63,29 @@ class PocketClient(
     /** Live route from the active transport (Tailscale / LAN / local). */
     val route: Route? get() = transport?.route
 
+    fun hostUiConnection(): HostUiConnection? = synchronized(connectionLock) {
+        if (_state.value != State.Open) return@synchronized null
+        val origin = hostUiOrigin(transport?.endpoint) ?: return@synchronized null
+        HostUiConnection(origin, generation)
+    }
+
+    /** A UI grant is usable only on the exact WS connection that issued it. */
+    inner class HostUiConnection internal constructor(val origin: okhttp3.HttpUrl, private val attempt: Long) {
+        val state: StateFlow<State> get() = this@PocketClient.state
+        val isCurrent: Boolean get() = synchronized(connectionLock) {
+            generation == attempt && _state.value == State.Open
+        }
+
+        suspend fun open(section: String?): JsonElement =
+            request("ui.open", if (section == null) JsonObject(emptyMap()) else jsonOf("section" to section),
+                timeoutMs = 20_000, expectedGeneration = attempt)
+
+        suspend fun close(ticket: String) {
+            require(ticket.isNotBlank())
+            request("ui.close", jsonOf("ticket" to ticket), timeoutMs = 5_000, expectedGeneration = attempt)
+        }
+    }
+
     /** Negotiated WS extensions from the active transport (OkHttp ↔ permessage-deflate). */
     @Volatile var negotiatedExtensions: String? = null; private set
 
